@@ -13,6 +13,8 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.net.URLEncoder
 
 /**
@@ -48,12 +50,32 @@ object ControllerClient {
         return b
     }
 
+    suspend fun isPortReachable(host: String, port: Int, timeoutMs: Int = 500): Boolean = withContext(Dispatchers.IO) {
+        try {
+            Socket().use { s ->
+                s.connect(InetSocketAddress(host, port), timeoutMs)
+                true
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     suspend fun probeClash(base: String, secret: String = ""): ControllerHit? = withContext(Dispatchers.IO) {
         val clean = Parsers.cleanControllerUrl(base) ?: return@withContext null
         try {
-            val client = HttpClientFactory.build(proxyUrl = null, timeoutSec = 2)
+            val client = HttpClientFactory.build(proxyUrl = null, timeoutSec = 2, freshConnection = false)
             client.newCall(clashRequest("$clean/version", secret).build()).execute().use { resp ->
                 val text = resp.body?.string().orEmpty()
+                if (resp.code == 401) {
+                    return@withContext ControllerHit(
+                        type = "clash",
+                        base = clean,
+                        version = "需要填写密钥 (401)",
+                        meta = false,
+                        requiresAuth = true
+                    )
+                }
                 if (text.isBlank()) return@withContext null
                 val j = JSONObject(text)
                 if (j.has("version") || j.has("meta")) {
@@ -61,7 +83,8 @@ object ControllerClient {
                         type = "clash",
                         base = clean,
                         version = j.optString("version", "unknown"),
-                        meta = j.optBoolean("meta", false)
+                        meta = j.optBoolean("meta", false),
+                        requiresAuth = false
                     )
                 } else null
             }
@@ -73,18 +96,24 @@ object ControllerClient {
     suspend fun probeSurge(base: String, secret: String = ""): ControllerHit? = withContext(Dispatchers.IO) {
         val clean = Parsers.cleanControllerUrl(base) ?: return@withContext null
         try {
-            val client = HttpClientFactory.build(proxyUrl = null, timeoutSec = 2)
+            val client = HttpClientFactory.build(proxyUrl = null, timeoutSec = 2, freshConnection = false)
             client.newCall(surgeRequest("$clean/v1/environment", secret).build()).execute().use { resp ->
                 val text = resp.body?.string().orEmpty()
                 if (text.isBlank()) return@withContext null
                 val j = JSONObject(text)
-                if (j.has("system") || j.has("deviceName") || j.has("build") || j.optString("error").contains("X-Key")) {
+                val needKey = j.optString("error").contains("X-Key", ignoreCase = true) || resp.code == 401
+                if (j.has("system") || j.has("deviceName") || j.has("build") || needKey) {
                     val sys = j.optString("system")
                     ControllerHit(
                         type = "surge",
                         base = clean,
-                        version = if (sys.isNotBlank()) "Surge ($sys)" else "Surge HTTP API",
-                        meta = false
+                        version = when {
+                            needKey -> "Surge（需要填写 X-Key）"
+                            sys.isNotBlank() -> "Surge ($sys)"
+                            else -> "Surge HTTP API"
+                        },
+                        meta = false,
+                        requiresAuth = needKey
                     )
                 } else null
             }
@@ -117,7 +146,7 @@ object ControllerClient {
 
     private suspend fun clashConfigs(base: String, secret: String): ControllerConfigs? = withContext(Dispatchers.IO) {
         try {
-            val client = HttpClientFactory.build(proxyUrl = null, timeoutSec = 5)
+            val client = HttpClientFactory.build(proxyUrl = null, timeoutSec = 5, freshConnection = false)
             client.newCall(clashRequest("$base/configs", secret).build()).execute().use { resp ->
                 val text = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful || text.isBlank()) return@withContext null
@@ -140,9 +169,12 @@ object ControllerClient {
     }
 
     private suspend fun clashGroupsRaw(base: String, secret: String): List<PolicyGroup> = withContext(Dispatchers.IO) {
-        val client = HttpClientFactory.build(proxyUrl = null, timeoutSec = 8)
+        val client = HttpClientFactory.build(proxyUrl = null, timeoutSec = 8, freshConnection = false)
         client.newCall(clashRequest("$base/proxies", secret).build()).execute().use { resp ->
             val text = resp.body?.string().orEmpty()
+            if (resp.code == 401) {
+                throw IllegalStateException("控制接口鉴权失败（HTTP 401），请检查 Secret 密钥")
+            }
             if (text.isBlank()) throw IllegalStateException("连不上 Clash 控制接口")
             val j = try {
                 JSONObject(text)
@@ -165,24 +197,32 @@ object ControllerClient {
                         arr.optString(i).takeIf { it.isNotBlank() }?.let { add(it) }
                     }
                 }
+                val gType = v.optString("type", "Selector")
+                val selectable = gType.isBlank() || gType.equals("Selector", ignoreCase = true)
                 if (all.isNotEmpty()) {
                     groups.add(
                         PolicyGroup(
                             name = name,
                             now = v.optString("now"),
                             count = all.size,
-                            all = all
+                            all = all,
+                            type = gType,
+                            selectable = selectable
                         )
                     )
                 }
             }
-            groups
+            // 可手动切换的 Selector 分组排在前面，GLOBAL 置后
+            groups.sortedWith(
+                compareByDescending<PolicyGroup> { it.selectable }
+                    .thenBy { it.name.equals("GLOBAL", ignoreCase = true) }
+            )
         }
     }
 
     private suspend fun surgeGroupNow(base: String, group: String, secret: String): String = withContext(Dispatchers.IO) {
         try {
-            val client = HttpClientFactory.build(proxyUrl = null, timeoutSec = 5)
+            val client = HttpClientFactory.build(proxyUrl = null, timeoutSec = 5, freshConnection = false)
             val url = "$base/v1/policy_groups/select?group_name=${URLEncoder.encode(group, "UTF-8")}"
             client.newCall(surgeRequest(url, secret).build()).execute().use { resp ->
                 val text = resp.body?.string().orEmpty()
@@ -196,7 +236,7 @@ object ControllerClient {
 
     private suspend fun surgeGroupsRaw(base: String, secret: String): List<PolicyGroup> = coroutineScope {
         val rawGroups = withContext(Dispatchers.IO) {
-            val client = HttpClientFactory.build(proxyUrl = null, timeoutSec = 8)
+            val client = HttpClientFactory.build(proxyUrl = null, timeoutSec = 8, freshConnection = false)
             client.newCall(surgeRequest("$base/v1/policy_groups", secret).build()).execute().use { resp ->
                 val text = resp.body?.string().orEmpty()
                 if (text.isBlank()) throw IllegalStateException("连不上 Surge HTTP API")
@@ -237,7 +277,8 @@ object ControllerClient {
         val cfgDef = async { clashConfigs(clean, secret) }
         val groups = groupsDef.await()
         val configs = cfgDef.await()
-        val leakGuess = groups.firstOrNull { LEAK_GROUP_REGEX.containsMatchIn(it.name) }?.name
+        val leakGuess = groups.firstOrNull { it.selectable && LEAK_GROUP_REGEX.containsMatchIn(it.name) }?.name
+            ?: groups.firstOrNull { LEAK_GROUP_REGEX.containsMatchIn(it.name) }?.name
         GroupsResponse(type = "clash", groups = groups, configs = configs, leakGuess = leakGuess)
     }
 
@@ -250,7 +291,7 @@ object ControllerClient {
     ) = withContext(Dispatchers.IO) {
         val clean = Parsers.cleanControllerUrl(base)
             ?: throw IllegalArgumentException("控制接口地址格式不正确")
-        val client = HttpClientFactory.build(proxyUrl = null, timeoutSec = 8)
+        val client = HttpClientFactory.build(proxyUrl = null, timeoutSec = 8, freshConnection = false)
         if (type == "surge") {
             val body = JSONObject().put("group_name", group).put("policy", node).toString()
             val req = surgeRequest("$clean/v1/policy_groups/select", secret)
@@ -268,7 +309,7 @@ object ControllerClient {
                 .build()
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) {
-                    throw IllegalStateException("切换失败（HTTP ${resp.code}，分组或节点名不存在？）")
+                    throw IllegalStateException("切换失败（HTTP ${resp.code}，请确认该分组为手动选择 Selector 类型）")
                 }
             }
         }

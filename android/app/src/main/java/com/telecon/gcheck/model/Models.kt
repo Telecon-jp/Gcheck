@@ -242,7 +242,8 @@ data class ControllerHit(
     val type: String, // "clash" or "surge"
     val base: String,
     val version: String,
-    val meta: Boolean = false
+    val meta: Boolean = false,
+    val requiresAuth: Boolean = false
 )
 
 data class ControllerConfigs(
@@ -257,7 +258,9 @@ data class PolicyGroup(
     val name: String,
     val now: String,
     val count: Int,
-    val all: List<String>
+    val all: List<String>,
+    val type: String = "Selector",
+    val selectable: Boolean = true
 )
 
 data class GroupsResponse(

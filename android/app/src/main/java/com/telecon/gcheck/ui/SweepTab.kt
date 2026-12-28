@@ -100,7 +100,8 @@ fun SweepTab(
                 border = BorderStroke(1.dp, GcheckColors.BorderSubtle)
             ) {
                 Text(
-                    text = "支持手机本机或局域网 Clash / Mihomo / FlClash / sing-box (clash_api) 与 Surge HTTP API，无论完成或中止都会自动还原原节点。",
+                    text = "支持本机或局域网 Clash / Mihomo / FlClash / sing-box (clash_api) 与 Surge HTTP API，完成后自动还原原节点。\n" +
+                        "Android 提示：FlClash / Clash Meta 等需在配置或覆写中开启 external-controller (如 127.0.0.1:9090)；若仅用无控制接口的 VPN，建议去「综合体检」开「监听切换」。",
                     color = GcheckColors.Slate400,
                     fontSize = 12.sp,
                     lineHeight = 17.sp,
@@ -182,8 +183,15 @@ fun SweepTab(
                         onDismissRequest = { groupMenuOpen = false }
                     ) {
                         state.groups.forEach { g ->
+                            val tag = if (g.selectable) "" else " [${g.type}不可手切]"
                             DropdownMenuItem(
-                                text = { Text("${g.name} (${g.count}) · 当前: ${g.now.ifBlank { "-" }}", fontSize = 13.sp) },
+                                text = {
+                                    Text(
+                                        "${g.name} (${g.count})$tag · 当前: ${g.now.ifBlank { "-" }}",
+                                        fontSize = 13.sp,
+                                        color = if (g.selectable) GcheckColors.TextPrimary else GcheckColors.Slate400
+                                    )
+                                },
                                 onClick = {
                                     vm.selectGroup(g.name)
                                     groupMenuOpen = false

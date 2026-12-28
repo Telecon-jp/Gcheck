@@ -1,5 +1,6 @@
 package com.telecon.gcheck.core
 
+import okhttp3.ConnectionPool
 import okhttp3.Dns
 import okhttp3.OkHttpClient
 import java.net.Inet4Address
@@ -19,6 +20,14 @@ object HttpClientFactory {
         OkHttpClient.Builder()
             .retryOnConnectionFailure(true)
             .build()
+    }
+
+    /**
+     * 零空闲连接池：每次探测都新建干净 TCP/TLS 连接并在响应结束后立即释放，
+     * 避免策略组遍历 / Watch Mode 切换节点后复用旧节点的 HTTP/2 Keep-Alive 长连接导致读到上一个节点的出口结果。
+     */
+    private val freshPool: ConnectionPool by lazy {
+        ConnectionPool(0, 1, TimeUnit.MILLISECONDS)
     }
 
     enum class IpFamily {
@@ -47,7 +56,8 @@ object HttpClientFactory {
         proxyUrl: String? = null,
         followRedirects: Boolean = true,
         timeoutSec: Long = 20,
-        ipFamily: IpFamily = IpFamily.AUTO
+        ipFamily: IpFamily = IpFamily.AUTO,
+        freshConnection: Boolean = true
     ): OkHttpClient {
         val builder = baseClient.newBuilder()
             .connectTimeout(timeoutSec.coerceAtMost(12), TimeUnit.SECONDS)
@@ -56,6 +66,10 @@ object HttpClientFactory {
             .callTimeout(timeoutSec + 4, TimeUnit.SECONDS)
             .followRedirects(followRedirects)
             .followSslRedirects(followRedirects)
+
+        if (freshConnection) {
+            builder.connectionPool(freshPool)
+        }
 
         val parsed = Parsers.parseProxyUri(proxyUrl)
         if (parsed != null) {

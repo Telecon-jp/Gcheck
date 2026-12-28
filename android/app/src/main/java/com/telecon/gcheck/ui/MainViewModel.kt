@@ -292,7 +292,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /* ------------------------------------------------ 模式 2：策略组遍历 */
 
     fun updateCtrlType(v: String) = _uiState.update { it.copy(ctrlType = v) }
-    fun updateCtrlBase(v: String) = _uiState.update { it.copy(ctrlBase = v) }
+    fun updateCtrlBase(v: String) = _uiState.update { it.copy(ctrlBase = v, ctrlType = "auto") }
     fun updateCtrlSecret(v: String) = _uiState.update { it.copy(ctrlSecret = v) }
     fun updateMixedPort(v: String) = _uiState.update { it.copy(mixedPort = v) }
     fun selectGroup(v: String) = _uiState.update { it.copy(selectedGroup = v) }
@@ -309,17 +309,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(sweepHint = "正在扫描常见本机 Clash / Surge 控制端口…") }
             val hit = ControllerClient.findController(_uiState.value.ctrlSecret.trim())
             if (hit != null) {
-                _uiState.update {
-                    it.copy(
-                        ctrlType = hit.type,
-                        ctrlBase = hit.base,
-                        sweepHint = "已探测到 ${hit.type.uppercase()} 控制接口：${hit.base} (${hit.version})"
-                    )
+                if (hit.requiresAuth) {
+                    _uiState.update {
+                        it.copy(
+                            ctrlType = hit.type,
+                            ctrlBase = hit.base,
+                            sweepHint = "已探测到 ${hit.type.uppercase()} 控制接口：${hit.base}，请先填入密钥（Secret / X-Key）再点击「读取分组」"
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            ctrlType = hit.type,
+                            ctrlBase = hit.base,
+                            sweepHint = "已探测到 ${hit.type.uppercase()} 控制接口：${hit.base} (${hit.version})"
+                        )
+                    }
+                    loadGroups()
                 }
-                loadGroups()
             } else {
                 _uiState.update {
-                    it.copy(sweepHint = "未在本机发现 Clash/Surge 控制端口，可手动填写本机或局域网地址（如 http://192.168.1.10:9090）")
+                    it.copy(
+                        sweepHint = "未在本机发现控制端口。若用 Clash Meta / FlClash / sing-box，请在覆写中开启 external-controller: 127.0.0.1:9090，或填入局域网控制地址"
+                    )
                 }
             }
         }
@@ -331,18 +343,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(sweepHint = "正在读取策略组…") }
             try {
                 val res = ControllerClient.listGroups(s.ctrlBase.trim(), s.ctrlSecret.trim(), s.ctrlType)
-                val firstGroup = res.groups.firstOrNull { g ->
+                val selectableGroups = res.groups.filter { it.selectable }
+                val candidates = selectableGroups.ifEmpty { res.groups }
+                val firstGroup = candidates.firstOrNull { g ->
                     Regex("google|ai|节点|proxy|select|手动", RegexOption.IGNORE_CASE).containsMatchIn(g.name)
-                }?.name ?: res.groups.firstOrNull()?.name.orEmpty()
+                }?.name ?: candidates.firstOrNull()?.name.orEmpty()
+
+                val cfgPort = res.configs?.mixedPort ?: res.configs?.port
+                val ctrlHost = Parsers.cleanControllerUrl(s.ctrlBase.trim())?.let { java.net.URI(it).host } ?: "127.0.0.1"
+                val portReachable = if (cfgPort != null) {
+                    ControllerClient.isPortReachable(ctrlHost, cfgPort)
+                } else false
+                val effectivePort = if (portReachable) cfgPort.toString() else ""
+
+                val portHint = when {
+                    portReachable -> " · 混合端口 :$cfgPort 可用"
+                    cfgPort != null -> " · 端口 :$cfgPort 未开放，将直接走当前 VPN/TUN"
+                    else -> " · 未配置混合端口，将直接走当前 VPN/TUN"
+                }
+
                 _uiState.update { state ->
                     state.copy(
                         ctrlType = res.type,
                         groups = res.groups,
                         selectedGroup = if (state.selectedGroup in res.groups.map { it.name }) state.selectedGroup else firstGroup,
                         leakGroup = res.leakGuess.orEmpty(),
-                        mixedPort = res.configs?.mixedPort?.toString() ?: state.mixedPort,
-                        sweepHint = "读取成功：共 ${res.groups.size} 个策略组" +
-                            (res.configs?.mixedPort?.let { " · 混合端口 $it" } ?: " · 未读到混合端口将走当前 VPN/TUN")
+                        mixedPort = effectivePort,
+                        sweepHint = "读取成功：共 ${res.groups.size} 个策略组（${selectableGroups.size} 个可手切）$portHint"
                     )
                 }
             } catch (e: Exception) {
@@ -362,6 +389,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             toast("请先读取并选择一个策略组")
             return
         }
+        if (!target.selectable) {
+            toast("「${target.name}」是 ${target.type} 自动分组，不支持手动切换，请改选 Selector 手动选择组")
+            return
+        }
         val nodes = target.all.filterNot {
             Regex("^(DIRECT|REJECT|REJECT-DROP|PASS)$", RegexOption.IGNORE_CASE).matches(it)
         }
@@ -371,7 +402,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val leakObj = if (s.alsoLeak && s.leakGroup.isNotBlank() && s.leakGroup != target.name) {
-            s.groups.firstOrNull { it.name == s.leakGroup }
+            s.groups.firstOrNull { it.name == s.leakGroup && it.selectable }
         } else null
         val leakOrig = leakObj?.now?.takeIf { it.isNotBlank() }
         val origNode = target.now
@@ -379,22 +410,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val secret = s.ctrlSecret.trim()
         val type = if (s.ctrlType == "auto") "clash" else s.ctrlType
         val portNum = s.mixedPort.trim().toIntOrNull()
-        val proxyUrl = if (portNum != null && portNum in 1..65535) {
-            val host = Parsers.cleanControllerUrl(base)?.let { java.net.URI(it).host } ?: "127.0.0.1"
-            "http://$host:$portNum"
-        } else ""
+        val ctrlHost = Parsers.cleanControllerUrl(base)?.let { java.net.URI(it).host } ?: "127.0.0.1"
 
         _uiState.update {
             it.copy(
                 sweepRunning = true,
                 sweepProgress = 0f,
                 resultViewMode = ResultViewMode.MATRIX,
-                sweepHint = "开始遍历「${target.name}」，共 ${nodes.size} 个节点…"
+                sweepHint = "准备遍历「${target.name}」，共 ${nodes.size} 个节点…"
             )
         }
 
         sweepJob = viewModelScope.launch {
             try {
+                // 若用户填了混合端口，先核验连通性；本机不可达时自动回退当前 VPN/TUN
+                val proxyUrl = if (portNum != null && portNum in 1..65535) {
+                    if (ControllerClient.isPortReachable(ctrlHost, portNum)) {
+                        "http://$ctrlHost:$portNum"
+                    } else {
+                        _uiState.update {
+                            it.copy(sweepHint = "端口 $ctrlHost:$portNum 不可达，已自动回退走当前 VPN/TUN 通道…")
+                        }
+                        ""
+                    }
+                } else ""
+
                 for ((idx, node) in nodes.withIndex()) {
                     _uiState.update {
                         it.copy(
@@ -553,10 +593,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 ctrlType = hit.type,
                 ctrlBase = hit.base,
-                activeTab = MainTab.SWEEP
+                activeTab = MainTab.SWEEP,
+                sweepHint = if (hit.requiresAuth) {
+                    "已填入 ${hit.base}，请先输入密钥（Secret / X-Key）再点击「读取分组」"
+                } else {
+                    it.sweepHint
+                }
             )
         }
-        loadGroups()
+        if (!hit.requiresAuth) {
+            loadGroups()
+        }
     }
 
     fun buildCsv(): String {
