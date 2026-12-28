@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 允许访问本机/局域网代理控制接口及免 Key 免费 HTTP 诊断接口（ip-api.com / edns.ip-api.com） -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

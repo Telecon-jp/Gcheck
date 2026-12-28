@@ -41,3 +41,16 @@ __pycache__/
 !/docs/promo-hero.png
 !/docs/promo-detect.png
 !/docs/promo-sweep.png
+
+# Android 构建产物与本地签名密钥（APK 通过 GitHub Releases 分发，不进代码分支）
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.cxx/
+android/captures/
+*.apk
+*.aab
+*.jks
+*.keystore
+dist/

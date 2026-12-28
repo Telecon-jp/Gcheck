@@ -1,7 +1,7 @@
 # gcheck
 
 > 从 **Google / YouTube / Gemini / Claude / ChatGPT** 的真实视角体检你的代理节点，并排查**时区、IPv6 双栈、DNS 与 WebRTC** 隐形泄漏。
-> 支持 **Windows / macOS / Linux**，零第三方依赖，无需 `npm install`。
+> 支持 **Windows / macOS / Linux**（桌面端零第三方依赖，无需 `npm install`），并提供 **Android 原生客户端（APK）**。
 
 普通的 IP 检查只告诉你「IP 库认为你在哪」；`gcheck` 把体检拆成清晰的两层：
 
@@ -58,6 +58,13 @@ node bin/gcheck.mjs --json                                       # 机器可读 
 ```
 
 退出码：`0` 全部正常 · `2` 存在预警/被标记节点 · `1` 出错。
+
+### Android 移动端（原生 APK）
+
+Android 客户端源码位于 [`android/`](android/README.md) 目录（Kotlin + Jetpack Compose），完整支持环境泄漏体检、多平台 AI 视角探测、Watch Mode、批量代理以及本机/局域网 Clash / Surge 策略组遍历：
+
+- **下载安装**：前往本仓库 [GitHub Releases](https://github.com/Telecon-jp/gcheck-app/releases) 下载最新 `gcheck-android-*.apk`（由 `.github/workflows/android.yml` 公开自动构建并附带 SHA-256 校验）。
+- **分应用代理提示**：在手机上配合 Clash Meta / FlClash / sing-box / v2rayNG 等 VPN 使用时，确保 `gcheck` 未被加入绕过列表即可在「代理」留空的情况下直接体检当前节点。
 
 ---
 
