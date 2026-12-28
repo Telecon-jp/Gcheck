@@ -33,8 +33,8 @@ IPv6   说： loc=CN                 ❌ 双栈送中 → 挂着梯子仍暴露�
 ### 网页版（推荐）
 
 ```bash
-git clone https://github.com/Telecon-jp/gcheck-app.git
-cd gcheck-app
+git clone https://github.com/Telecon-jp/Gcheck.git
+cd Gcheck
 ```
 
 - **Windows**：双击 `start.cmd`
@@ -63,7 +63,7 @@ node bin/gcheck.mjs --json                                       # 机器可读 
 
 Android 客户端源码位于 [`android/`](android/README.md) 目录（Kotlin + Jetpack Compose），完整支持环境泄漏体检、多平台 AI 视角探测、Watch Mode、批量代理以及本机/局域网 Clash / Surge 策略组遍历：
 
-- **下载安装**：前往本仓库 [GitHub Releases](https://github.com/Telecon-jp/gcheck-app/releases) 下载最新 `gcheck-android-*.apk`（由 `.github/workflows/android.yml` 公开自动构建并附带 SHA-256 校验）。
+- **下载安装**：前往本仓库 [GitHub Releases](https://github.com/Telecon-jp/Gcheck/releases) 下载最新 `gcheck-android-*.apk`（由 `.github/workflows/android.yml` 公开自动构建并附带 SHA-256 校验）。
 - **分应用代理提示**：在手机上配合 Clash Meta / FlClash / sing-box / v2rayNG 等 VPN 使用时，确保 `gcheck` 未被加入绕过列表即可在「代理」留空的情况下直接体检当前节点。
 
 ---
